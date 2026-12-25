@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>SP Architect shell</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1024px; height: 768px; overflow: hidden; }
+  body { background: #121316; color: #f4f4f5; font: 26px/1.35 "DejaVu Sans", sans-serif; user-select: none; cursor: none; }
+  .view { position: absolute; inset: 0; padding: 32px 40px; display: none; flex-direction: column; gap: 18px; }
+  .view.on { display: flex; }
+  h1 { font-size: 30px; }
+  .sub { color: #a1a1aa; font-size: 21px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar { display: flex; gap: 14px; flex-wrap: wrap; }
+  button { font: inherit; color: inherit; background: #24272d; border: 3px solid transparent; border-radius: 12px; padding: 10px 24px; }
+  button.main { background: #b45309; }
+  .sel, button:hover { border-color: #f59e0b; }
+  #message { justify-content: center; }
+  #text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 560px; overflow: auto; }
+  #list, #options { flex: 1; overflow: auto; border-radius: 12px; background: #1a1c21; }
+  .row { padding: 9px 18px; border: 3px solid transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.dim { color: #6b7280; }
+  .row.marked { background: #78350f; }
+  .row.sel { border-color: #f59e0b; border-radius: 10px; }
+  table { border-spacing: 0 9px; } td:first-child { color: #fbbf24; padding-right: 34px; white-space: nowrap; }
+  #help { font-size: 24px; }
+  #keyboard { position: absolute; left: 0; bottom: 0; width: 1024px; height: 300px; display: none; padding: 8px; background: #1a1c21; border: solid #f59e0b; border-width: 2px 0; flex-direction: column; gap: 6px; }
+  #keyboard.on { display: flex; }
+  .keys { display: flex; gap: 6px; flex: 1; }
+  .keys button { flex: 1; padding: 0; border-radius: 8px; }
+</style>
+<section class="view" id="message">
+  <div id="text"></div>
+  <div class="bar"><button class="main" id="ok">OK (A)</button><button id="cancel">Cancel (B)</button></div>
+</section>
+<section class="view" id="pick">
+  <h1 id="title"></h1>
+  <div class="sub" id="where"></div>
+  <div class="bar" id="roots"></div>
+  <div id="list"></div>
+  <div class="bar" id="actions"></div>
+</section>
+<section class="view" id="choose">
+  <div id="options"></div>
+  <div class="bar"><button id="choosecancel">Cancel (B)</button></div>
+</section>
+<section class="view" id="help">
+  <h1>Controls</h1>
+  <table>
+    <tr><td>Left stick</td><td>Move the pointer</td></tr>
+    <tr><td>Right stick</td><td>Scroll</td></tr>
+    <tr><td>A</td><td>Click; hold and move to drag</td></tr>
+    <tr><td>B</td><td>Close / cancel (Escape)</td></tr>
+    <tr><td>X</td><td>Right click</td></tr>
+    <tr><td>Y</td><td>On-screen keyboard</td></tr>
+    <tr><td>D-pad, Start, Select</td><td>Arrow keys, Enter, Tab</td></tr>
+    <tr><td>L1 / R1</td><td>Undo / stop all sound</td></tr>
+    <tr><td>L2 / R2</td><td>Magnifier / interface size</td></tr>
+    <tr><td>Menu</td><td>Show this page</td></tr>
+    <tr><td>Select + Start</td><td>Hold for one second to quit</td></tr>
+  </table>
+  <div class="bar"><button class="main" id="helpok">OK (A)</button></div>
+</section>
+<section id="keyboard"></section>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+let view = null;
+
+/* ---- on-screen keyboard: types into the app page, or a folder name here */
+const LAYERS = {
+  lower: ['1234567890', 'qwertyuiop', 'asdfghjkl-', 'zxcvbnm_.'],
+  upper: ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL-', 'ZXCVBNM_.'],
+  other: ['!@#$%&*()+', 'éèêàâçùîôû', 'áíóúñ¿¡äöü', "=/:;,'\"?~"],
+};
+let layer = 'lower', kr = 1, kc = 0, typeTo = null;
+function drawKeyboard() {
+  const box = $('keyboard');
+  box.textContent = '';
+  const rows = LAYERS[layer].map((r) => [...r].map((c) => ({ label: c, text: c })));
+  rows.push([
+    { label: layer === 'upper' ? 'abc' : 'ABC', layer: layer === 'upper' ? 'lower' : 'upper' },
+    { label: layer === 'other' ? 'abc' : '#+é', layer: layer === 'other' ? 'lower' : 'other' },
+    { label: 'Space', text: ' ' }, { label: '◀', press: 'Left' }, { label: '▶', press: 'Right' },
+    { label: 'Delete', press: 'Backspace' }, { label: 'Done', done: true },
+  ]);
+  kr = (kr + rows.length) % rows.length;
+  kc = Math.max(0, Math.min(kc, rows[kr].length - 1));
+  rows.forEach((keys, r) => {
+    const line = el('div', '', 'keys');
+    keys.forEach((k, c) => {
+      const b = el('button', k.label, r === kr && c === kc ? 'sel' : '');
+      b.onclick = () => { kr = r; kc = c; hit(k); };
+      line.append(b);
+    });
+    box.append(line);
+  });
+  drawKeyboard.rows = rows;
+}
+function hit(k) {
+  if (k.layer) layer = k.layer;
+  else if (k.done) typeTo({ press: 'Return' }, true);
+  else typeTo(k);
+  if (view.type === 'keyboard' || $('keyboard').classList.contains('on')) drawKeyboard();
+}
+function keyboardButton(name) {
+  const rows = drawKeyboard.rows;
+  if (name === 'up' || name === 'down') {
+    const at = kc / rows[kr].length;
+    kr = (kr + (name === 'up' ? rows.length - 1 : 1)) % rows.length;
+    kc = Math.floor(at * rows[kr].length);
+  } else if (name === 'left') kc = (kc + rows[kr].length - 1) % rows[kr].length;
+  else if (name === 'right') kc = (kc + 1) % rows[kr].length;
+  else if (name === 'a') return hit(rows[kr][kc]);
+  else if (name === 'b') return typeTo({ press: 'Backspace' });
+  else if (name === 'x') layer = layer === 'upper' ? 'lower' : 'upper';
+  else if (name === 'start') return typeTo({ press: 'Return' }, true);
+  else if (name === 'y') return typeTo(null, true);
+  drawKeyboard();
+}
+function typeInPage(key, close) {
+  if (key) shell.key(key);
+  if (close) shell.key({ close: true });
+}
+
+/* ---- file and folder picker */
+let dir, parent, entries, at, marked, naming = null;
+const matches = (e) => !e.dir && view.mode !== 'dir' &&
+  (!view.extensions.length || view.extensions.includes(e.name.split('.').pop().toLowerCase()));
+const join = (name) => (dir === '/' ? '/' : dir + '/') + name;
+async function go(to) {
+  const res = await shell.list(to);
+  dir = to; parent = res.parent; at = 0; marked = new Set();
+  entries = view.mode === 'dir' ? res.entries : res.entries.filter((e) => e.dir || matches(e));
+  drawPicker(res.ok ? '' : res.message);
+}
+function drawPicker(error) {
+  $('where').textContent = naming === null ? dir : `New folder: ${naming}▏`;
+  $('list').textContent = '';
+  if (error || !entries.length) $('list').append(el('div', error || 'Nothing to show here', 'row dim'));
+  entries.forEach((e, i) => {
+    const row = el('div', (e.dir ? '▸ ' : '') + e.name,
+      `row${i === at ? ' sel' : ''}${e.dir || matches(e) ? '' : ' dim'}${marked.has(i) ? ' marked' : ''}`);
+    row.onclick = () => { at = i; open(); };
+    $('list').append(row);
+  });
+  $('list').children[at]?.scrollIntoView({ block: 'nearest' });
+  const bar = $('actions');
+  bar.textContent = '';
+  const add = (label, name, cls) => { const b = el('button', label, cls); b.onclick = () => pickerButton(name); bar.append(b); };
+  if (view.mode === 'dir') { add('Use this folder (Start)', 'start', 'main'); add('New folder (Y)', 'y'); }
+  if (view.mode === 'files') add(marked.size ? `Open ${marked.size} (Start)` : 'Select all (Start)', 'start', 'main');
+  add('Up (X)', 'x');
+  add('Cancel (B)', 'b');
+}
+function open() {
+  const e = entries[at];
+  if (!e) return;
+  if (e.dir) return go(join(e.name));
+  if (!matches(e)) return;
+  if (view.mode === 'file') return shell.done([join(e.name)]);
+  if (marked.has(at)) marked.delete(at); else marked.add(at);
+  drawPicker();
+}
+function pickerButton(name) {
+  if (naming !== null) return keyboardButton(name);
+  if (name === 'up' || name === 'down') {
+    at = Math.max(0, Math.min(entries.length - 1, at + (name === 'up' ? -1 : 1)));
+    drawPicker();
+  } else if (name === 'left' || name === 'right') {
+    at = Math.max(0, Math.min(entries.length - 1, at + (name === 'left' ? -8 : 8)));
+    drawPicker();
+  } else if (name === 'a') open();
+  else if (name === 'b') shell.done(null);
+  else if (name === 'x') go(parent);
+  else if (name === 'y' && view.mode === 'dir') nameFolder();
+  else if (name === 'start' && view.mode === 'dir') shell.done([dir]);
+  else if (name === 'start' && view.mode === 'files') {
+    if (marked.size) shell.done([...marked].sort((a, b) => a - b).map((i) => join(entries[i].name)));
+    else { entries.forEach((e, i) => { if (matches(e)) marked.add(i); }); drawPicker(); }
+  }
+}
+function nameFolder() {
+  naming = '';
+  kr = 1; kc = 0;
+  typeTo = async (key, close) => {
+    if (key?.text) naming += key.text;
+    else if (key?.press === 'Backspace') naming = [...naming].slice(0, -1).join('');
+    if (!close) return drawPicker();
+    const name = naming;
+    naming = null;
+    $('keyboard').classList.remove('on');
+    if (!key || !name.trim()) return drawPicker();
+    const made = await shell.mkdir(dir, name);
+    if (made.ok) go(made.path); else drawPicker(made.message);
+  };
+  $('keyboard').classList.add('on');
+  drawKeyboard();
+  drawPicker();
+}
+
+/* ---- list of a <select> */
+let choice = 0;
+function drawChoices() {
+  $('options').textContent = '';
+  view.options.forEach((label, i) => {
+    const row = el('div', label, `row${i === choice ? ' sel' : ''}${i === view.selected ? ' marked' : ''}`);
+    row.onclick = () => shell.done(i);
+    $('options').append(row);
+  });
+  $('options').children[choice]?.scrollIntoView({ block: 'nearest' });
+}
+function chooseButton(name) {
+  const step = { up: -1, down: 1, left: -8, right: 8 }[name];
+  if (step) {
+    choice = Math.max(0, Math.min(view.options.length - 1, choice + step));
+    drawChoices();
+  } else if (name === 'a' || name === 'start') shell.done(choice);
+  else if (name === 'b') shell.done(-1);
+}
+
+/* ---- views */
+$('choosecancel').onclick = () => shell.done(-1);
+$('ok').onclick = $('helpok').onclick = () => shell.done(true);
+$('cancel').onclick = () => shell.done(false);
+shell.onShow((next) => {
+  view = next;
+  naming = null;
+  for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === view.type);
+  $('keyboard').classList.toggle('on', view.type === 'keyboard');
+  if (view.type === 'message') {
+    $('text').textContent = view.message;
+    $('cancel').style.display = view.confirm ? '' : 'none';
+  } else if (view.type === 'pick') {
+    $('title').textContent = view.title || { dir: 'Choose a folder', file: 'Choose a file', files: 'Choose files' }[view.mode];
+    $('roots').textContent = '';
+    for (const r of view.roots) {
+      const b = el('button', r.name);
+      b.onclick = () => go(r.path);
+      $('roots').append(b);
+    }
+    go(view.start);
+  } else if (view.type === 'choose') {
+    choice = Math.max(0, view.selected);
+    drawChoices();
+  } else if (view.type === 'keyboard') {
+    typeTo = typeInPage;
+    layer = 'lower'; kr = 1; kc = 0;
+    drawKeyboard();
+  }
+});
+shell.onButton((name) => {
+  if (!view) return;
+  if (view.type === 'keyboard') keyboardButton(name);
+  else if (view.type === 'pick') pickerButton(name);
+  else if (view.type === 'choose') chooseButton(name);
+  else if (name === 'a' || name === 'start') shell.done(true);
+  else if (name === 'b') shell.done(false);
+});
+</script>
+</html>

@@ -1,0 +1,7 @@
+{
+  "label": "SP Architect",
+  "icon": "icon.png",
+  "icontop": "icon.png",
+  "launch": "launch.sh",
+  "description": "Set manager for Roland SP samplers"
+}

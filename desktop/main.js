@@ -1,4 +1,5 @@
-const { app, BrowserWindow, shell, session, ipcMain, dialog, clipboard, nativeImage, powerSaveBlocker } = require('electron');
+const electron = require('electron');
+const { app, BrowserWindow, shell, session, ipcMain, clipboard, nativeImage, powerSaveBlocker } = electron;
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -7,6 +8,11 @@ const http = require('http');
 const { execFileSync, spawn } = require('child_process');
 
 app.setName('SP Architect');
+
+// TrimUI Brick Pro: no display server, so the window is rendered offscreen and
+// file dialogs are drawn by the shell (see trimui/). Null on every other host.
+const trimui = process.env.SPA_TRIMUI ? require('./trimui') : null;
+const dialog = trimui ? trimui.dialog : electron.dialog;
 
 // Build number actually shipped in the bundle's Info.plist. The About panel
 // used to show the number baked into the web build, which lagged one release
@@ -2253,6 +2259,7 @@ let followParamsEnabled = true;
       fs.mkdirSync(sub, { recursive: true });
       const file = path.join(sub, name);
       fs.writeFileSync(file, bytes);
+      if (trimui) return { ok: false, message: 'Not available on this device.' };
       event.sender.startDrag({ file, icon: DRAG_ICON });
       return { ok: true, path: file };
     } catch (err) {
@@ -3444,7 +3451,9 @@ async function createWindow() {
     minWidth: 1024, minHeight: 700, title: 'SP Architect',
     backgroundColor: '#121316',
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+    ...(trimui ? trimui.windowOptions() : {}),
     webPreferences: {
+      ...(trimui ? { offscreen: true, spellcheck: false } : {}),
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -3461,7 +3470,8 @@ async function createWindow() {
   if (cardWin) {
     win.webContents.on('console-message', (_event, ...args) => cardWin.logConsole(args));
   }
-  win.on('close', () => saveWindowState(win));
+  if (trimui) trimui.attach(win);
+  else win.on('close', () => saveWindowState(win));
   await win.loadURL(`http://127.0.0.1:${port}/`);
   console.log('window-ready');
   if (process.env.SP_SMOKE) setTimeout(() => { console.log('smoke-ok'); app.quit(); }, 4000);

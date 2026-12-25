@@ -29,6 +29,8 @@ SparkyMK2 `docs/re/` and other community sources are credited in
 - `desktop/` — Electron main/preload process, MK2 USB link, Windows serial helper
 - `public/`, `assets/`, `design/` — static assets and icons
 - `HARNESSES/linux/` — Linux packaging script and udev rule
+- `HARNESSES/trimui/`, `desktop/trimui/` — TrimUI Brick Pro build and its
+  framebuffer/gamepad shell (see `HARNESSES/trimui/README.md`)
 - `android-app/` — Capacitor Android wrapper and Android MK2 bridge (see
   `android-app/README.md`)
 - `tests/` — small regression tests
